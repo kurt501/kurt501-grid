@@ -237,16 +237,25 @@
     return m ? '$' + m[1] : '';
   }
 
+  function detectPrLoginRequired() {
+    var path = (window.location.pathname || '').toLowerCase();
+    if (/login|signin|sign-in|register|auth/.test(path)) return true;
+    return Boolean(document.querySelector('input[type="password"]'));
+  }
+
   function emitState() {
+    var needLogin = detectPrLoginRequired();
+    var phaseText = needLogin ? 'Connexion PR requise (⛶ Ouvrir)' : bot.phaseLabel;
     postNative({
       type: 'PR_STATE',
       url: window.location.href,
       accountHandle: detectAccountHandle(),
       balanceText: detectBalance(),
+      loginRequired: needLogin,
       running: bot.running,
       paused: bot.paused,
       phase: bot.phase,
-      phaseLabel: bot.phaseLabel,
+      phaseLabel: phaseText,
       remMs: bot.remMs,
       totMs: bot.totMs,
       currentHandle: bot.handle || '',

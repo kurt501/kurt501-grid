@@ -9,32 +9,45 @@ import android.text.InputType
 import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebExtension
+import org.mozilla.geckoview.WebRequestError
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        const val PR_TASKS_URL = "https://pr.social/tasks"
+        const val IG_LOGIN_URL = "https://www.instagram.com/accounts/login/"
+    }
+
     private lateinit var app: KurtGridApp
+    private lateinit var runtime: GeckoRuntime
     private lateinit var cfg: KurtGridConfig
     private val handler = Handler(Looper.getMainLooper())
 
     private lateinit var gridRootContainer: LinearLayout
     private lateinit var gridRowsContainer: LinearLayout
     private lateinit var tvGlobalSummary: TextView
+    private lateinit var btnAddSlotTop: Button
+    private lateinit var btnAddSlotBottom: Button
+    private lateinit var btnRemoveSlotBottom: Button
     private lateinit var btnStartAll: Button
     private lateinit var btnPauseAll: Button
     private lateinit var btnStopAll: Button
@@ -48,13 +61,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnFsBack: Button
     private lateinit var btnFsReload: Button
     private lateinit var btnFsClose: Button
-    private lateinit var fullscreenGeckoHost: FrameLayout
-    private var fullscreenGeckoView: GeckoView? = null
+    private lateinit var etFsUrl: EditText
+    private lateinit var btnFsGo: Button
+    private lateinit var pbFsProgress: ProgressBar
+    private lateinit var tvFsBanner: TextView
+    private lateinit var fullscreenGeckoView: GeckoView
 
     private var fullscreenSlot: BrowserSlot? = null
     private var fullscreenOnInstagram: Boolean = false
 
     private val slots = mutableListOf<BrowserSlot>()
+    private val slotRows = mutableListOf<LinearLayout>()
 
     inner class BrowserSlot(
         val index: Int,
@@ -65,6 +82,7 @@ class MainActivity : AppCompatActivity() {
         val tvStatus: TextView = cardView.findViewById(R.id.tvSlotStatus)
         val btnZoom: Button = cardView.findViewById(R.id.btnSlotZoom)
         val geckoHost: FrameLayout = cardView.findViewById(R.id.slotGeckoHost)
+        val tvWebOverlay: TextView = cardView.findViewById(R.id.tvSlotWebOverlay)
         val tvStats: TextView = cardView.findViewById(R.id.tvSlotStats)
         val tvPhase: TextView = cardView.findViewById(R.id.tvSlotPhase)
         val btnPlayPause: Button = cardView.findViewById(R.id.btnSlotPlayPause)
@@ -73,6 +91,7 @@ class MainActivity : AppCompatActivity() {
 
         val gridGeckoView: GeckoView = GeckoView(this@MainActivity).apply {
             setViewBackend(GeckoView.BACKEND_TEXTURE_VIEW)
+            coverUntilFirstPaint(Color.parseColor("#090B0E"))
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -85,6 +104,14 @@ class MainActivity : AppCompatActivity() {
         var igWatchdog: Runnable? = null
 
         var prPort: WebExtension.Port? = null
+        var prCurrentUrl: String = PR_TASKS_URL
+        var igCurrentUrl: String = IG_LOGIN_URL
+        var prLoading: Boolean = true
+        var prLoadProgress: Int = 0
+        var prLoadError: String = ""
+        var prFirstPaintDone: Boolean = false
+        var igLoggedIn: Boolean = false
+
         var accountHandle: String = ""
         var balanceText: String = ""
         var running: Boolean = false
@@ -98,14 +125,15 @@ class MainActivity : AppCompatActivity() {
         var cycleDone: Int = 0
 
         init {
-            geckoHost.addView(gridGeckoView)
-            prSession.open(app.geckoRuntime)
+            geckoHost.addView(gridGeckoView, 0)
+            prSession.open(runtime)
             prSession.setActive(true)
             gridGeckoView.setSession(prSession)
 
-            bindSessionDelegates(prSession, isAutoIg = false)
+            bindSessionDelegates(prSession, mode = SessionMode.PR)
 
             btnZoom.setOnClickListener { openFullscreen(this) }
+            tvWebOverlay.setOnClickListener { openFullscreen(this) }
             btnPlayPause.setOnClickListener {
                 if (!running) {
                     sendCommand("start")
@@ -120,7 +148,7 @@ class MainActivity : AppCompatActivity() {
             updateUi()
         }
 
-        private fun createIsolatedSession(): GeckoSession {
+        fun createIsolatedSession(): GeckoSession {
             val s = GeckoSessionSettings.Builder()
                 .usePrivateMode(false)
                 .contextId(contextId)
@@ -129,14 +157,13 @@ class MainActivity : AppCompatActivity() {
             return GeckoSession(s)
         }
 
-        private fun bindSessionDelegates(session: GeckoSession, isAutoIg: Boolean) {
+        fun bindSessionDelegates(session: GeckoSession, mode: SessionMode) {
             session.navigationDelegate = object : GeckoSession.NavigationDelegate {
                 override fun onLoadRequest(
                     s: GeckoSession,
                     request: GeckoSession.NavigationDelegate.LoadRequest
                 ): GeckoResult<AllowOrDeny> {
                     val uri = request.uri
-                    // Bloquer les liens intent:// ou instagram:// pour rester 100% dans la case isolée
                     if (!uri.startsWith("http://") && !uri.startsWith("https://") && uri != "about:blank") {
                         return GeckoResult.fromValue(AllowOrDeny.DENY)
                     }
@@ -144,11 +171,125 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 override fun onNewSession(s: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
-                    // Ouvrir les popups dans la même session isolée ou rejeter l'ouverture externe
                     if (uri.startsWith("https://") || uri.startsWith("http://")) {
                         s.loadUri(uri)
                     }
                     return null
+                }
+
+                override fun onLocationChange(
+                    s: GeckoSession,
+                    url: String?,
+                    perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
+                    hasUserGesture: Boolean
+                ) {
+                    val clean = url ?: return
+                    handler.post {
+                        if (mode == SessionMode.PR) {
+                            prCurrentUrl = clean
+                        } else if (mode == SessionMode.IG_MANUAL) {
+                            igCurrentUrl = clean
+                        }
+                        if (fullscreenSlot === this@BrowserSlot &&
+                            ((mode == SessionMode.PR && !fullscreenOnInstagram) ||
+                                (mode == SessionMode.IG_MANUAL && fullscreenOnInstagram))
+                        ) {
+                            if (!etFsUrl.hasFocus()) {
+                                etFsUrl.setText(clean)
+                            }
+                        }
+                    }
+                }
+
+                override fun onLoadError(
+                    s: GeckoSession,
+                    uri: String?,
+                    error: WebRequestError
+                ): GeckoResult<String>? {
+                    handler.post {
+                        val msg = "Erreur réseau (code ${error.code})"
+                        if (mode == SessionMode.PR) {
+                            prLoading = false
+                            prLoadError = msg
+                            updateUi()
+                        }
+                        if (fullscreenSlot === this@BrowserSlot &&
+                            ((mode == SessionMode.PR && !fullscreenOnInstagram) ||
+                                (mode == SessionMode.IG_MANUAL && fullscreenOnInstagram))
+                        ) {
+                            showFsBanner("$msg · Appuyer sur ↻", "#FCA5A5")
+                        }
+                    }
+                    return super.onLoadError(s, uri, error)
+                }
+            }
+
+            if (mode != SessionMode.IG_AUTO) {
+                session.progressDelegate = object : GeckoSession.ProgressDelegate {
+                    override fun onPageStart(s: GeckoSession, url: String) {
+                        handler.post {
+                            if (mode == SessionMode.PR) {
+                                prCurrentUrl = url
+                                prLoading = true
+                                prLoadError = ""
+                                prLoadProgress = 10
+                                updateUi()
+                            } else {
+                                igCurrentUrl = url
+                            }
+                            if (fullscreenSlot === this@BrowserSlot &&
+                                ((mode == SessionMode.PR && !fullscreenOnInstagram) ||
+                                    (mode == SessionMode.IG_MANUAL && fullscreenOnInstagram))
+                            ) {
+                                if (!etFsUrl.hasFocus()) etFsUrl.setText(url)
+                                pbFsProgress.visibility = View.VISIBLE
+                                pbFsProgress.progress = 15
+                                hideFsBanner()
+                            }
+                        }
+                    }
+
+                    override fun onProgressChange(s: GeckoSession, progress: Int) {
+                        handler.post {
+                            if (mode == SessionMode.PR) {
+                                prLoadProgress = progress
+                                if (progress >= 90) prFirstPaintDone = true
+                                updateUi()
+                            }
+                            if (fullscreenSlot === this@BrowserSlot &&
+                                ((mode == SessionMode.PR && !fullscreenOnInstagram) ||
+                                    (mode == SessionMode.IG_MANUAL && fullscreenOnInstagram))
+                            ) {
+                                pbFsProgress.visibility = if (progress in 1..99) View.VISIBLE else View.GONE
+                                pbFsProgress.progress = progress
+                            }
+                        }
+                    }
+
+                    override fun onPageStop(s: GeckoSession, success: Boolean) {
+                        handler.post {
+                            if (mode == SessionMode.PR) {
+                                prLoading = false
+                                prLoadProgress = if (success) 100 else 0
+                                if (success) {
+                                    prFirstPaintDone = true
+                                    prLoadError = ""
+                                } else if (prLoadError.isBlank()) {
+                                    prLoadError = "Page non chargée"
+                                }
+                                updateUi()
+                            }
+                            if (fullscreenSlot === this@BrowserSlot &&
+                                ((mode == SessionMode.PR && !fullscreenOnInstagram) ||
+                                    (mode == SessionMode.IG_MANUAL && fullscreenOnInstagram))
+                            ) {
+                                pbFsProgress.visibility = View.GONE
+                                if (!success) {
+                                    showFsBanner("Chargement interrompu · Appuyer sur ↻", "#FCA5A5")
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -157,7 +298,7 @@ class MainActivity : AppCompatActivity() {
                     ext,
                     object : WebExtension.MessageDelegate {
                         override fun onConnect(port: WebExtension.Port) {
-                            if (!isAutoIg) {
+                            if (mode == SessionMode.PR) {
                                 prPort = port
                                 sendSyncState(port)
                             }
@@ -167,7 +308,7 @@ class MainActivity : AppCompatActivity() {
                                 }
 
                                 override fun onDisconnect(p: WebExtension.Port) {
-                                    if (!isAutoIg && prPort === p) {
+                                    if (mode == SessionMode.PR && prPort === p) {
                                         prPort = null
                                     }
                                 }
@@ -252,7 +393,10 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: Throwable) {
                 }
             } else if (cmd == "start") {
-                prSession.loadUri("https://pr.social/tasks")
+                prLoading = true
+                prLoadError = ""
+                updateUi()
+                prSession.loadUri(PR_TASKS_URL)
             }
         }
 
@@ -274,6 +418,9 @@ class MainActivity : AppCompatActivity() {
             handler.post {
                 when (type) {
                     "PR_STATE" -> {
+                        prFirstPaintDone = true
+                        prLoading = false
+                        prLoadError = ""
                         val h = obj.optString("accountHandle", "")
                         if (h.isNotBlank()) accountHandle = h
                         val bal = obj.optString("balanceText", "")
@@ -289,6 +436,13 @@ class MainActivity : AppCompatActivity() {
                         cycleDone = obj.optInt("cycleDone", cycleDone)
                         updateUi()
                         refreshGlobalSummary()
+                    }
+                    "IG_MANUAL_STATUS" -> {
+                        val logged = obj.optBoolean("loggedIn", false)
+                        igLoggedIn = logged
+                        if (fullscreenSlot === this && fullscreenOnInstagram && logged) {
+                            showFsBanner("Instagram connecté ✓ Tu peux revenir sur PR.Social ou la Grille", "#34D399")
+                        }
                     }
                     "OPEN_IG_FOLLOW" -> {
                         val targetUrl = obj.optString("url", "")
@@ -312,9 +466,9 @@ class MainActivity : AppCompatActivity() {
             closeAutoIgSession()
             val s = createIsolatedSession()
             igAutoSession = s
-            s.open(app.geckoRuntime)
+            s.open(runtime)
             s.setActive(true)
-            bindSessionDelegates(s, isAutoIg = true)
+            bindSessionDelegates(s, mode = SessionMode.IG_AUTO)
             s.loadUri(url)
 
             val wd = Runnable {
@@ -339,6 +493,17 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        fun loadInitial(delayMs: Long) {
+            prLoading = true
+            prLoadError = ""
+            updateUi()
+            handler.postDelayed({
+                if (!isFinishing && !isDestroyed) {
+                    prSession.loadUri(PR_TASKS_URL)
+                }
+            }, delayMs)
+        }
+
         private fun notifyPrIgDone(ok: Boolean, reason: String) {
             val p = prPort ?: return
             try {
@@ -351,19 +516,26 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        fun loadInitial(delayMs: Long) {
-            handler.postDelayed({
-                if (!isFinishing && !isDestroyed) {
-                    prSession.loadUri("https://pr.social/tasks")
-                }
-            }, delayMs)
-        }
-
         fun updateUi() {
             val label = if (accountHandle.isNotBlank()) "#$index · $accountHandle" else "#$index · Compte $index"
             tvTitle.text = label
             if (fullscreenSlot === this) {
                 tvFsTitle.text = label
+            }
+
+            if (prLoadError.isNotBlank()) {
+                tvWebOverlay.visibility = View.VISIBLE
+                tvWebOverlay.text = "$prLoadError
+Appuyer sur ⛶ Ouvrir ou ↻"
+                tvWebOverlay.setTextColor(Color.parseColor("#FCA5A5"))
+            } else if (!prFirstPaintDone) {
+                tvWebOverlay.visibility = View.VISIBLE
+                val pctStr = if (prLoadProgress > 0) " ($prLoadProgress%)" else ""
+                tvWebOverlay.text = "Chargement PR.Social$pctStr
+Appuyer sur ⛶ Ouvrir pour connecter"
+                tvWebOverlay.setTextColor(Color.parseColor("#D4D4D8"))
+            } else {
+                tvWebOverlay.visibility = View.GONE
             }
 
             when {
@@ -412,10 +584,10 @@ class MainActivity : AppCompatActivity() {
             }
             tvPhase.text = "$phaseLabel$timePart"
 
-            val pct = if (totMs > 0L) {
-                (((totMs - remMs).toDouble() / totMs.toDouble()) * 100.0).toInt().coerceIn(0, 100)
-            } else {
-                0
+            val pct = when {
+                prLoading && prLoadProgress in 1..99 -> prLoadProgress
+                totMs > 0L -> (((totMs - remMs).toDouble() / totMs.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+                else -> 0
             }
             pbProgress.progress = pct
         }
@@ -424,29 +596,37 @@ class MainActivity : AppCompatActivity() {
             closeAutoIgSession()
             fsIgSession?.let {
                 try {
+                    it.setActive(false)
                     it.close()
                 } catch (_: Throwable) {
                 }
             }
             fsIgSession = null
             try {
-                gridGeckoView.releaseSession()
+                if (gridGeckoView.session != null) gridGeckoView.releaseSession()
+                prSession.setActive(false)
                 prSession.close()
             } catch (_: Throwable) {
             }
         }
     }
 
+    enum class SessionMode { PR, IG_MANUAL, IG_AUTO }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
         app = application as KurtGridApp
+        runtime = app.ensureRuntime()
         cfg = KurtGridConfig.load(this)
 
         gridRootContainer = findViewById(R.id.gridRootContainer)
         gridRowsContainer = findViewById(R.id.gridRowsContainer)
         tvGlobalSummary = findViewById(R.id.tvGlobalSummary)
+        btnAddSlotTop = findViewById(R.id.btnAddSlotTop)
+        btnAddSlotBottom = findViewById(R.id.btnAddSlotBottom)
+        btnRemoveSlotBottom = findViewById(R.id.btnRemoveSlotBottom)
         btnStartAll = findViewById(R.id.btnStartAll)
         btnPauseAll = findViewById(R.id.btnPauseAll)
         btnStopAll = findViewById(R.id.btnStopAll)
@@ -460,13 +640,21 @@ class MainActivity : AppCompatActivity() {
         btnFsBack = findViewById(R.id.btnFsBack)
         btnFsReload = findViewById(R.id.btnFsReload)
         btnFsClose = findViewById(R.id.btnFsClose)
-        fullscreenGeckoHost = findViewById(R.id.fullscreenGeckoHost)
+        etFsUrl = findViewById(R.id.etFsUrl)
+        btnFsGo = findViewById(R.id.btnFsGo)
+        pbFsProgress = findViewById(R.id.pbFsProgress)
+        tvFsBanner = findViewById(R.id.tvFsBanner)
+        fullscreenGeckoView = findViewById(R.id.fullscreenGeckoView)
+
+        btnAddSlotTop.setOnClickListener { addOneSlot() }
+        btnAddSlotBottom.setOnClickListener { addOneSlot() }
+        btnRemoveSlotBottom.setOnClickListener { removeLastSlot() }
 
         btnStartAll.setOnClickListener { startAllStaggered() }
         btnPauseAll.setOnClickListener { slots.forEach { it.sendCommand("pause") } }
         btnStopAll.setOnClickListener { slots.forEach { it.sendCommand("stop") } }
         btnReloadAll.setOnClickListener {
-            slots.forEachIndexed { idx, s -> s.loadInitial(idx * 350L) }
+            slots.forEachIndexed { idx, s -> s.loadInitial(idx * 550L) }
         }
         btnGlobalSettings.setOnClickListener { showSettingsDialog() }
 
@@ -483,6 +671,15 @@ class MainActivity : AppCompatActivity() {
             val target = if (fullscreenOnInstagram) s.fsIgSession else s.prSession
             target?.reload()
         }
+        btnFsGo.setOnClickListener { navigateFullscreenUrl() }
+        etFsUrl.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
+                navigateFullscreenUrl()
+                true
+            } else {
+                false
+            }
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -498,19 +695,56 @@ class MainActivity : AppCompatActivity() {
         rebuildGrid()
     }
 
+    private fun navigateFullscreenUrl() {
+        val slot = fullscreenSlot ?: return
+        var raw = etFsUrl.text.toString().trim()
+        if (raw.isBlank()) return
+        if (!raw.startsWith("http://") && !raw.startsWith("https://")) {
+            raw = "https://$raw"
+        }
+        etFsUrl.clearFocus()
+        val target = if (fullscreenOnInstagram) slot.fsIgSession else slot.prSession
+        target?.loadUri(raw)
+    }
+
+    private fun showFsBanner(msg: String, colorHex: String) {
+        tvFsBanner.text = msg
+        tvFsBanner.setTextColor(Color.parseColor(colorHex))
+        tvFsBanner.visibility = View.VISIBLE
+    }
+
+    private fun hideFsBanner() {
+        tvFsBanner.visibility = View.GONE
+    }
+
     private fun rebuildGrid() {
         closeFullscreen()
         slots.forEach { it.destroy() }
         slots.clear()
+        slotRows.clear()
         gridRowsContainer.removeAllViews()
 
+        val count = cfg.slotCount.coerceIn(KurtGridConfig.MIN_SLOTS, KurtGridConfig.MAX_SLOTS)
+        for (idx in 1..count) {
+            appendSlotView(idx, (idx - 1) * 550L)
+        }
+        refreshGlobalSummary()
+    }
+
+    private fun appendSlotView(slotIndex: Int, loadDelayMs: Long): BrowserSlot {
         val inflater = LayoutInflater.from(this)
-        val count = cfg.slotCount.coerceIn(2, 12)
         val marginPx = (3 * resources.displayMetrics.density).toInt()
 
-        var i = 1
-        while (i <= count) {
-            val row = LinearLayout(this).apply {
+        val lastRow = slotRows.lastOrNull()
+        val targetRow: LinearLayout
+        if (lastRow != null && slotIndex % 2 == 0) {
+            // Remplacer le spacer de droite par la nouvelle carte
+            if (lastRow.childCount >= 2) {
+                lastRow.removeViewAt(1)
+            }
+            targetRow = lastRow
+        } else {
+            targetRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 weightSum = 2f
                 layoutParams = LinearLayout.LayoutParams(
@@ -518,34 +752,77 @@ class MainActivity : AppCompatActivity() {
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 )
             }
-
-            for (col in 0 until 2) {
-                val slotIndex = i + col
-                if (slotIndex <= count) {
-                    val card = inflater.inflate(R.layout.item_slot_card, row, false)
-                    val lp = LinearLayout.LayoutParams(0, card.layoutParams.height, 1f).apply {
-                        setMargins(marginPx, marginPx, marginPx, marginPx)
-                    }
-                    card.layoutParams = lp
-                    row.addView(card)
-
-                    val slot = BrowserSlot(slotIndex, "kurt501_slot_$slotIndex", card)
-                    slots.add(slot)
-                    slot.loadInitial((slotIndex - 1) * 450L)
-                } else {
-                    val spacer = View(this).apply {
-                        layoutParams = LinearLayout.LayoutParams(0, 1, 1f).apply {
-                            setMargins(marginPx, marginPx, marginPx, marginPx)
-                        }
-                    }
-                    row.addView(spacer)
-                }
-            }
-
-            gridRowsContainer.addView(row)
-            i += 2
+            slotRows.add(targetRow)
+            gridRowsContainer.addView(targetRow)
         }
 
+        val card = inflater.inflate(R.layout.item_slot_card, targetRow, false)
+        val lp = LinearLayout.LayoutParams(0, card.layoutParams.height, 1f).apply {
+            setMargins(marginPx, marginPx, marginPx, marginPx)
+        }
+        card.layoutParams = lp
+        targetRow.addView(card)
+
+        if (targetRow.childCount == 1) {
+            val spacer = View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(0, 1, 1f).apply {
+                    setMargins(marginPx, marginPx, marginPx, marginPx)
+                }
+            }
+            targetRow.addView(spacer)
+        }
+
+        val slot = BrowserSlot(slotIndex, "kurt501_slot_$slotIndex", card)
+        slots.add(slot)
+        slot.loadInitial(loadDelayMs)
+        return slot
+    }
+
+    private fun addOneSlot() {
+        if (slots.size >= KurtGridConfig.MAX_SLOTS) {
+            Toast.makeText(this, "Maximum ${KurtGridConfig.MAX_SLOTS} comptes atteint.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val nextIdx = slots.size + 1
+        cfg = cfg.copy(slotCount = nextIdx)
+        KurtGridConfig.save(this, cfg)
+        appendSlotView(nextIdx, 200L)
+        refreshGlobalSummary()
+        Toast.makeText(this, "Compte #$nextIdx ajouté ! Appuyer sur ⛶ Ouvrir pour le connecter.", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun removeLastSlot() {
+        if (slots.size <= KurtGridConfig.MIN_SLOTS) {
+            Toast.makeText(this, "Minimum ${KurtGridConfig.MIN_SLOTS} comptes requis.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val last = slots.removeAt(slots.lastIndex)
+        if (fullscreenSlot === last) closeFullscreen()
+        last.destroy()
+
+        val lastRow = slotRows.lastOrNull()
+        if (lastRow != null) {
+            if (slots.size % 2 == 0) {
+                // On vient de retirer la carte de gauche -> supprimer la ligne entière
+                gridRowsContainer.removeView(lastRow)
+                slotRows.removeAt(slotRows.lastIndex)
+            } else {
+                // On vient de retirer la carte de droite -> remettre un spacer
+                if (lastRow.childCount >= 2) {
+                    lastRow.removeViewAt(1)
+                }
+                val marginPx = (3 * resources.displayMetrics.density).toInt()
+                val spacer = View(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, 1, 1f).apply {
+                        setMargins(marginPx, marginPx, marginPx, marginPx)
+                    }
+                }
+                lastRow.addView(spacer)
+            }
+        }
+
+        cfg = cfg.copy(slotCount = slots.size)
+        KurtGridConfig.save(this, cfg)
         refreshGlobalSummary()
     }
 
@@ -573,6 +850,14 @@ class MainActivity : AppCompatActivity() {
             totalEarned
         )
 
+        btnAddSlotBottom.text = if (slots.size < KurtGridConfig.MAX_SLOTS) {
+            "+ Ajouter un compte (#${slots.size + 1})"
+        } else {
+            "Max (${KurtGridConfig.MAX_SLOTS} comptes)"
+        }
+        btnAddSlotBottom.isEnabled = slots.size < KurtGridConfig.MAX_SLOTS
+        btnRemoveSlotBottom.isEnabled = slots.size > KurtGridConfig.MIN_SLOTS
+
         if (active > 0) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
@@ -581,74 +866,71 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openFullscreen(slot: BrowserSlot) {
-        if (fullscreenSlot != null) closeFullscreen()
+        if (fullscreenSlot != null && fullscreenSlot !== slot) closeFullscreen()
         fullscreenSlot = slot
         fullscreenOnInstagram = false
 
         gridRootContainer.visibility = View.GONE
         fullscreenContainer.visibility = View.VISIBLE
 
-        val fsView = GeckoView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
+        if (slot.gridGeckoView.session != null) {
+            slot.gridGeckoView.releaseSession()
         }
-        fullscreenGeckoHost.removeAllViews()
-        fullscreenGeckoHost.addView(fsView)
-        fullscreenGeckoView = fsView
-
-        slot.gridGeckoView.releaseSession()
-        fsView.setSession(slot.prSession)
+        if (fullscreenGeckoView.session != null) {
+            fullscreenGeckoView.releaseSession()
+        }
+        fullscreenGeckoView.setSession(slot.prSession)
 
         tvFsTitle.text = if (slot.accountHandle.isNotBlank()) "#${slot.index} · ${slot.accountHandle}" else "#${slot.index} · Connexion"
+        etFsUrl.setText(slot.prCurrentUrl.ifBlank { PR_TASKS_URL })
+        pbFsProgress.visibility = if (slot.prLoading) View.VISIBLE else View.GONE
+        pbFsProgress.progress = slot.prLoadProgress
+        if (slot.prLoadError.isNotBlank()) {
+            showFsBanner(slot.prLoadError, "#FCA5A5")
+        } else {
+            hideFsBanner()
+        }
         updateFsTabButtons()
     }
 
     private fun switchFullscreenTab(toInstagram: Boolean) {
         val slot = fullscreenSlot ?: return
-        val fsView = fullscreenGeckoView ?: return
-        if (fullscreenOnInstagram == toInstagram) return
+        if (fullscreenOnInstagram == toInstagram) {
+            // Re-cliquer sur l'onglet actif recharge la page d'accueil correspondante
+            if (toInstagram) {
+                slot.fsIgSession?.loadUri(IG_LOGIN_URL)
+            } else {
+                slot.prSession.loadUri(PR_TASKS_URL)
+            }
+            return
+        }
         fullscreenOnInstagram = toInstagram
 
-        fsView.releaseSession()
+        if (fullscreenGeckoView.session != null) {
+            fullscreenGeckoView.releaseSession()
+        }
         if (toInstagram) {
             var igS = slot.fsIgSession
             if (igS == null) {
-                val settings = GeckoSessionSettings.Builder()
-                    .usePrivateMode(false)
-                    .contextId(slot.contextId)
-                    .allowJavascript(true)
-                    .build()
-                igS = GeckoSession(settings).apply {
-                    open(app.geckoRuntime)
+                igS = slot.createIsolatedSession().apply {
+                    open(runtime)
                     setActive(true)
-                    navigationDelegate = object : GeckoSession.NavigationDelegate {
-                        override fun onLoadRequest(
-                            s: GeckoSession,
-                            request: GeckoSession.NavigationDelegate.LoadRequest
-                        ): GeckoResult<AllowOrDeny> {
-                            val uri = request.uri
-                            if (!uri.startsWith("http://") && !uri.startsWith("https://") && uri != "about:blank") {
-                                return GeckoResult.fromValue(AllowOrDeny.DENY)
-                            }
-                            return GeckoResult.fromValue(AllowOrDeny.ALLOW)
-                        }
-
-                        override fun onNewSession(s: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
-                            if (uri.startsWith("https://") || uri.startsWith("http://")) {
-                                s.loadUri(uri)
-                            }
-                            return null
-                        }
-                    }
-                    loadUri("https://www.instagram.com/accounts/login/")
+                    slot.bindSessionDelegates(this, mode = SessionMode.IG_MANUAL)
+                    loadUri(IG_LOGIN_URL)
                 }
                 slot.fsIgSession = igS
             }
-            fsView.setSession(igS)
+            fullscreenGeckoView.setSession(igS)
+            etFsUrl.setText(slot.igCurrentUrl.ifBlank { IG_LOGIN_URL })
+            if (slot.igLoggedIn) {
+                showFsBanner("Instagram connecté ✓", "#34D399")
+            } else {
+                showFsBanner("Connecte le compte Instagram associé à #${slot.index}", "#FBBF24")
+            }
         } else {
-            fsView.setSession(slot.prSession)
+            fullscreenGeckoView.setSession(slot.prSession)
+            etFsUrl.setText(slot.prCurrentUrl.ifBlank { PR_TASKS_URL })
+            hideFsBanner()
         }
         updateFsTabButtons()
     }
@@ -672,9 +954,9 @@ class MainActivity : AppCompatActivity() {
         fullscreenSlot = null
         fullscreenOnInstagram = false
 
-        fullscreenGeckoView?.releaseSession()
-        fullscreenGeckoHost.removeAllViews()
-        fullscreenGeckoView = null
+        if (fullscreenGeckoView.session != null) {
+            fullscreenGeckoView.releaseSession()
+        }
 
         slot.fsIgSession?.let {
             try {
@@ -688,6 +970,7 @@ class MainActivity : AppCompatActivity() {
         slot.gridGeckoView.setSession(slot.prSession)
         fullscreenContainer.visibility = View.GONE
         gridRootContainer.visibility = View.VISIBLE
+        slot.updateUi()
     }
 
     private fun showSettingsDialog() {
@@ -711,7 +994,7 @@ class MainActivity : AppCompatActivity() {
             return et
         }
 
-        val etSlots = addField("Nombre de comptes dans la grille (2 à 12)", cfg.slotCount.toString())
+        val etSlots = addField("Nombre de comptes dans la grille (2 à 20)", cfg.slotCount.toString())
         val etBatch = addField("Limite par session et par compte (0 = illimité)", cfg.batchLimit.toString())
         val etCycleEvery = addField("Pause anti-ban toutes les X tâches", cfg.cycleEvery.toString())
         val etCycleMin = addField("Durée pause anti-ban (minutes)", cfg.cycleBreakMinutes.toString())
@@ -721,20 +1004,25 @@ class MainActivity : AppCompatActivity() {
             .setTitle("Réglages KURT501 Grid")
             .setView(wrap)
             .setPositiveButton("Enregistrer") { _, _ ->
-                val prevCount = cfg.slotCount
+                val targetCount = (etSlots.text.toString().toIntOrNull() ?: cfg.slotCount)
+                    .coerceIn(KurtGridConfig.MIN_SLOTS, KurtGridConfig.MAX_SLOTS)
                 cfg = cfg.copy(
-                    slotCount = (etSlots.text.toString().toIntOrNull() ?: cfg.slotCount).coerceIn(2, 12),
+                    slotCount = targetCount,
                     batchLimit = (etBatch.text.toString().toIntOrNull() ?: cfg.batchLimit).coerceIn(0, 5000),
                     cycleEvery = (etCycleEvery.text.toString().toIntOrNull() ?: cfg.cycleEvery).coerceIn(1, 200),
                     cycleBreakMinutes = (etCycleMin.text.toString().toIntOrNull() ?: cfg.cycleBreakMinutes).coerceIn(1, 120),
                     staggerStartMs = (etStagger.text.toString().toIntOrNull() ?: cfg.staggerStartMs).coerceIn(300, 5000)
                 )
                 KurtGridConfig.save(this, cfg)
-                if (cfg.slotCount != prevCount) {
-                    rebuildGrid()
-                } else {
-                    slots.forEach { it.pushConfigOnly() }
+
+                while (slots.size < targetCount) {
+                    appendSlotView(slots.size + 1, 250L)
                 }
+                while (slots.size > targetCount) {
+                    removeLastSlot()
+                }
+                slots.forEach { it.pushConfigOnly() }
+                refreshGlobalSummary()
             }
             .setNeutralButton("Vider un slot") { _, _ ->
                 showClearSlotDialog()
@@ -752,9 +1040,10 @@ class MainActivity : AppCompatActivity() {
             .setItems(labels) { _, idx ->
                 val slot = slots.getOrNull(idx) ?: return@setItems
                 slot.sendCommand("stop")
-                app.geckoRuntime.storageController.clearDataForSessionContext(slot.contextId)
+                runtime.storageController.clearDataForSessionContext(slot.contextId)
                 slot.accountHandle = ""
                 slot.balanceText = ""
+                slot.prFirstPaintDone = false
                 slot.updateUi()
                 slot.loadInitial(250L)
             }

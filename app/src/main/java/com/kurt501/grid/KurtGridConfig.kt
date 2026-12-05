@@ -17,12 +17,14 @@ data class KurtGridConfig(
 ) {
     companion object {
         private const val PREF_NAME = "kurt501_grid_prefs"
+        const val MIN_SLOTS = 2
+        const val MAX_SLOTS = 20
 
         fun load(context: Context): KurtGridConfig {
             val p = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
             val def = KurtGridConfig()
             return KurtGridConfig(
-                slotCount = p.getInt("slotCount", def.slotCount).coerceIn(2, 12),
+                slotCount = p.getInt("slotCount", def.slotCount).coerceIn(MIN_SLOTS, MAX_SLOTS),
                 batchLimit = p.getInt("batchLimit", def.batchLimit).coerceIn(0, 5000),
                 cycleEvery = p.getInt("cycleEvery", def.cycleEvery).coerceIn(1, 200),
                 cycleBreakMinutes = p.getInt("cycleBreakMinutes", def.cycleBreakMinutes).coerceIn(1, 120),
@@ -38,7 +40,7 @@ data class KurtGridConfig(
 
         fun save(context: Context, cfg: KurtGridConfig) {
             context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
-                .putInt("slotCount", cfg.slotCount.coerceIn(2, 12))
+                .putInt("slotCount", cfg.slotCount.coerceIn(MIN_SLOTS, MAX_SLOTS))
                 .putInt("batchLimit", cfg.batchLimit.coerceIn(0, 5000))
                 .putInt("cycleEvery", cfg.cycleEvery.coerceIn(1, 200))
                 .putInt("cycleBreakMinutes", cfg.cycleBreakMinutes.coerceIn(1, 120))

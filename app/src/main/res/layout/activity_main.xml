@@ -32,14 +32,14 @@
                     android:layout_height="wrap_content"
                     android:text="KURT501 GRID"
                     android:textColor="#F59E0B"
-                    android:textSize="15sp"
+                    android:textSize="14sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/tvGlobalSummary"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
+                    android:layout_marginStart="6dp"
                     android:layout_weight="1"
                     android:ellipsize="end"
                     android:fontFamily="monospace"
@@ -49,8 +49,22 @@
                     android:textSize="11sp" />
 
                 <Button
+                    android:id="@+id/btnAddSlotTop"
+                    android:layout_width="wrap_content"
+                    android:layout_height="30dp"
+                    android:layout_marginEnd="5dp"
+                    android:background="@drawable/bg_btn_green"
+                    android:minWidth="0dp"
+                    android:paddingHorizontal="9dp"
+                    android:text="+ Compte"
+                    android:textAllCaps="false"
+                    android:textColor="#052E16"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <Button
                     android:id="@+id/btnGlobalSettings"
-                    android:layout_width="36dp"
+                    android:layout_width="34dp"
                     android:layout_height="30dp"
                     android:background="@drawable/bg_btn_dark"
                     android:padding="0dp"
@@ -134,10 +148,52 @@
             android:padding="6dp">
 
             <LinearLayout
-                android:id="@+id/gridRowsContainer"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical" />
+                android:orientation="vertical">
+
+                <LinearLayout
+                    android:id="@+id/gridRowsContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+
+                <!-- Pied de grille : Ajouter / Retirer un compte -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:layout_marginBottom="14dp"
+                    android:gravity="center"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="4dp">
+
+                    <Button
+                        android:id="@+id/btnAddSlotBottom"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1.5"
+                        android:background="@drawable/bg_btn_green"
+                        android:text="+ Ajouter un compte"
+                        android:textAllCaps="false"
+                        android:textColor="#052E16"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnRemoveSlotBottom"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_btn_dark"
+                        android:text="− Retirer dernier"
+                        android:textAllCaps="false"
+                        android:textColor="#E4E4E7"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
         </ScrollView>
     </LinearLayout>
 
@@ -235,8 +291,74 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <FrameLayout
-            android:id="@+id/fullscreenGeckoHost"
+        <!-- Barre d'adresse + bouton Go -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:background="#0F131A"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="3dp">
+
+            <EditText
+                android:id="@+id/etFsUrl"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_btn_dark"
+                android:fontFamily="monospace"
+                android:hint="https://pr.social/tasks"
+                android:imeOptions="actionGo"
+                android:inputType="textUri"
+                android:maxLines="1"
+                android:paddingHorizontal="8dp"
+                android:singleLine="true"
+                android:textColor="#E4E4E7"
+                android:textColorHint="#71717A"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/btnFsGo"
+                android:layout_width="42dp"
+                android:layout_height="match_parent"
+                android:background="@drawable/bg_btn_dark"
+                android:padding="0dp"
+                android:text="Go"
+                android:textAllCaps="false"
+                android:textColor="#F59E0B"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <ProgressBar
+            android:id="@+id/pbFsProgress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:max="100"
+            android:progress="0"
+            android:progressBackgroundTint="#1F242D"
+            android:progressTint="#F59E0B"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tvFsBanner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#1A222E"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="4dp"
+            android:text="Chargement..."
+            android:textColor="#FBBF24"
+            android:textSize="11sp"
+            android:visibility="gone" />
+
+        <org.mozilla.geckoview.GeckoView
+            android:id="@+id/fullscreenGeckoView"
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1" />
