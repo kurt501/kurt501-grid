@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="295dp"
+    android:background="@drawable/bg_card"
+    android:orientation="vertical"
+    android:padding="4dp">
+
+    <!-- Header du Slot -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="28dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="4dp">
+
+        <TextView
+            android:id="@+id/tvSlotTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="#1 · Slot 1"
+            android:textColor="#F59E0B"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvSlotStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="4dp"
+            android:fontFamily="monospace"
+            android:text="OFF"
+            android:textColor="#A1A1AA"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnSlotZoom"
+            android:layout_width="26dp"
+            android:layout_height="24dp"
+            android:background="@drawable/bg_btn_dark"
+            android:padding="0dp"
+            android:text="⛶"
+            android:textColor="#E4E4E7"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <!-- Mini-navigateur GeckoView isolé -->
+    <FrameLayout
+        android:id="@+id/slotGeckoHost"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginVertical="3dp"
+        android:layout_weight="1"
+        android:background="#090B0E" />
+
+    <!-- Pied de carte stats + boutons -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="4dp"
+        android:paddingBottom="2dp">
+
+        <TextView
+            android:id="@+id/tvSlotStats"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFamily="monospace"
+            android:maxLines="1"
+            android:text="OK 0 · ERR 0 · +$0.000"
+            android:textColor="#34D399"
+            android:textSize="10sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="28dp"
+            android:layout_marginTop="2dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tvSlotPhase"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Prêt"
+                android:textColor="#D4D4D8"
+                android:textSize="10sp" />
+
+            <Button
+                android:id="@+id/btnSlotPlayPause"
+                android:layout_width="34dp"
+                android:layout_height="25dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/bg_btn_green"
+                android:padding="0dp"
+                android:text="▶"
+                android:textColor="#052E16"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnSlotStop"
+                android:layout_width="28dp"
+                android:layout_height="25dp"
+                android:background="@drawable/bg_btn_red"
+                android:padding="0dp"
+                android:text="■"
+                android:textColor="#FECACA"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <ProgressBar
+            android:id="@+id/pbSlotProgress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:layout_marginTop="3dp"
+            android:max="100"
+            android:progress="0"
+            android:progressBackgroundTint="#1F242D"
+            android:progressTint="#F59E0B" />
+    </LinearLayout>
+
+</LinearLayout>

@@ -1,0 +1,33 @@
+{
+  "manifest_version": 2,
+  "name": "KURT501 Grid Engine",
+  "version": "1.0.0",
+  "description": "KURT501 multi-account PR.Social & Instagram automation",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "kurt501@kurt501.app",
+      "strict_min_version": "113.0"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://pr.social/*",
+        "https://*.pr.social/*",
+        "https://www.instagram.com/*",
+        "https://instagram.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_end"
+    }
+  ],
+  "permissions": [
+    "nativeMessaging",
+    "nativeMessagingFromContent",
+    "geckoViewAddons",
+    "https://pr.social/*",
+    "https://*.pr.social/*",
+    "https://www.instagram.com/*",
+    "https://instagram.com/*"
+  ]
+}

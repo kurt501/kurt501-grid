@@ -1,0 +1,245 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#0B0D10">
+
+    <!-- Vue principale : Barre de contrôle + Grille des comptes -->
+    <LinearLayout
+        android:id="@+id/gridRootContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <!-- En-tête global -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#12151B"
+            android:orientation="vertical"
+            android:paddingHorizontal="10dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="KURT501 GRID"
+                    android:textColor="#F59E0B"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvGlobalSummary"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:fontFamily="monospace"
+                    android:maxLines="1"
+                    android:text="0/10 actifs · OK 0 · +$0.000"
+                    android:textColor="#D4D4D8"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btnGlobalSettings"
+                    android:layout_width="36dp"
+                    android:layout_height="30dp"
+                    android:background="@drawable/bg_btn_dark"
+                    android:padding="0dp"
+                    android:text="⚙"
+                    android:textColor="#E4E4E7"
+                    android:textSize="14sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="7dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnStartAll"
+                    android:layout_width="0dp"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="5dp"
+                    android:layout_weight="1.2"
+                    android:background="@drawable/bg_btn_green"
+                    android:padding="0dp"
+                    android:text="▶ Tout lancer"
+                    android:textAllCaps="false"
+                    android:textColor="#052E16"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnPauseAll"
+                    android:layout_width="0dp"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="5dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_btn_gold"
+                    android:padding="0dp"
+                    android:text="⏸ Pause tout"
+                    android:textAllCaps="false"
+                    android:textColor="#09090B"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnStopAll"
+                    android:layout_width="0dp"
+                    android:layout_height="32dp"
+                    android:layout_marginEnd="5dp"
+                    android:layout_weight="0.9"
+                    android:background="@drawable/bg_btn_red"
+                    android:padding="0dp"
+                    android:text="■ Stop"
+                    android:textAllCaps="false"
+                    android:textColor="#FECACA"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnReloadAll"
+                    android:layout_width="36dp"
+                    android:layout_height="32dp"
+                    android:background="@drawable/bg_btn_dark"
+                    android:padding="0dp"
+                    android:text="↻"
+                    android:textColor="#D4D4D8"
+                    android:textSize="14sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#222731" />
+
+        <!-- Grille scrollable des navigateurs isolés -->
+        <ScrollView
+            android:id="@+id/scrollGrid"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:fillViewport="true"
+            android:padding="6dp">
+
+            <LinearLayout
+                android:id="@+id/gridRowsContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </ScrollView>
+    </LinearLayout>
+
+    <!-- Vue Plein Écran pour se connecter sur un Slot -->
+    <LinearLayout
+        android:id="@+id/fullscreenContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#0B0D10"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#12151B"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="6dp">
+
+            <TextView
+                android:id="@+id/tvFsTitle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Slot #1"
+                android:textColor="#F59E0B"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnFsPrSocial"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/bg_btn_gold"
+                android:minWidth="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="PR.Social"
+                android:textAllCaps="false"
+                android:textColor="#09090B"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnFsInstagram"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/bg_btn_dark"
+                android:minWidth="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="Instagram"
+                android:textAllCaps="false"
+                android:textColor="#E4E4E7"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnFsBack"
+                android:layout_width="32dp"
+                android:layout_height="30dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/bg_btn_dark"
+                android:padding="0dp"
+                android:text="←"
+                android:textColor="#E4E4E7"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnFsReload"
+                android:layout_width="32dp"
+                android:layout_height="30dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/bg_btn_dark"
+                android:padding="0dp"
+                android:text="↻"
+                android:textColor="#E4E4E7"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnFsClose"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:background="@drawable/bg_btn_red"
+                android:minWidth="0dp"
+                android:paddingHorizontal="9dp"
+                android:text="✕ Grille"
+                android:textAllCaps="false"
+                android:textColor="#FECACA"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <FrameLayout
+            android:id="@+id/fullscreenGeckoHost"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+    </LinearLayout>
+
+</FrameLayout>

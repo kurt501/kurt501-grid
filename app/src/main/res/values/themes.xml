@@ -1,0 +1,11 @@
+<resources>
+    <style name="Theme.KurtGrid" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">#F59E0B</item>
+        <item name="colorPrimaryVariant">#D97706</item>
+        <item name="colorOnPrimary">#09090B</item>
+        <item name="colorSecondary">#10B981</item>
+        <item name="android:statusBarColor">#0B0D10</item>
+        <item name="android:navigationBarColor">#0B0D10</item>
+        <item name="android:windowBackground">#0B0D10</item>
+    </style>
+</resources>
