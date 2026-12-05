@@ -177,30 +177,6 @@ class MainActivity : AppCompatActivity() {
                     return null
                 }
 
-                override fun onLocationChange(
-                    s: GeckoSession,
-                    url: String?,
-                    perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
-                    hasUserGesture: Boolean
-                ) {
-                    val clean = url ?: return
-                    handler.post {
-                        if (mode == SessionMode.PR) {
-                            prCurrentUrl = clean
-                        } else if (mode == SessionMode.IG_MANUAL) {
-                            igCurrentUrl = clean
-                        }
-                        if (fullscreenSlot === this@BrowserSlot &&
-                            ((mode == SessionMode.PR && !fullscreenOnInstagram) ||
-                                (mode == SessionMode.IG_MANUAL && fullscreenOnInstagram))
-                        ) {
-                            if (!etFsUrl.hasFocus()) {
-                                etFsUrl.setText(clean)
-                            }
-                        }
-                    }
-                }
-
                 override fun onLoadError(
                     s: GeckoSession,
                     uri: String?,
@@ -220,7 +196,7 @@ class MainActivity : AppCompatActivity() {
                             showFsBanner("$msg · Appuyer sur ↻", "#FCA5A5")
                         }
                     }
-                    return super.onLoadError(s, uri, error)
+                    return null
                 }
             }
 
@@ -421,6 +397,13 @@ class MainActivity : AppCompatActivity() {
                         prFirstPaintDone = true
                         prLoading = false
                         prLoadError = ""
+                        val u = obj.optString("url", "")
+                        if (u.isNotBlank()) {
+                            prCurrentUrl = u
+                            if (fullscreenSlot === this && !fullscreenOnInstagram && !etFsUrl.hasFocus()) {
+                                etFsUrl.setText(u)
+                            }
+                        }
                         val h = obj.optString("accountHandle", "")
                         if (h.isNotBlank()) accountHandle = h
                         val bal = obj.optString("balanceText", "")
@@ -438,6 +421,13 @@ class MainActivity : AppCompatActivity() {
                         refreshGlobalSummary()
                     }
                     "IG_MANUAL_STATUS" -> {
+                        val u = obj.optString("url", "")
+                        if (u.isNotBlank()) {
+                            igCurrentUrl = u
+                            if (fullscreenSlot === this && fullscreenOnInstagram && !etFsUrl.hasFocus()) {
+                                etFsUrl.setText(u)
+                            }
+                        }
                         val logged = obj.optBoolean("loggedIn", false)
                         igLoggedIn = logged
                         if (fullscreenSlot === this && fullscreenOnInstagram && logged) {
@@ -525,14 +515,12 @@ class MainActivity : AppCompatActivity() {
 
             if (prLoadError.isNotBlank()) {
                 tvWebOverlay.visibility = View.VISIBLE
-                tvWebOverlay.text = "$prLoadError
-Appuyer sur ⛶ Ouvrir ou ↻"
+                tvWebOverlay.text = "$prLoadError\nAppuyer sur ⛶ Ouvrir ou ↻"
                 tvWebOverlay.setTextColor(Color.parseColor("#FCA5A5"))
             } else if (!prFirstPaintDone) {
                 tvWebOverlay.visibility = View.VISIBLE
                 val pctStr = if (prLoadProgress > 0) " ($prLoadProgress%)" else ""
-                tvWebOverlay.text = "Chargement PR.Social$pctStr
-Appuyer sur ⛶ Ouvrir pour connecter"
+                tvWebOverlay.text = "Chargement PR.Social$pctStr\nAppuyer sur ⛶ Ouvrir pour connecter"
                 tvWebOverlay.setTextColor(Color.parseColor("#D4D4D8"))
             } else {
                 tvWebOverlay.visibility = View.GONE

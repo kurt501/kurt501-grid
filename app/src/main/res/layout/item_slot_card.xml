@@ -67,8 +67,7 @@
             android:background="#CC090B0E"
             android:gravity="center"
             android:padding="8dp"
-            android:text="Chargement PR.Social...
-Appuyer sur ⛶ Ouvrir pour connecter"
+            android:text="Chargement PR.Social...\nAppuyer sur ⛶ Ouvrir pour connecter"
             android:textColor="#D4D4D8"
             android:textSize="10sp" />
     </FrameLayout>
