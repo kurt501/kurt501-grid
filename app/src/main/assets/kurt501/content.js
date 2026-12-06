@@ -73,12 +73,57 @@
       return m ? decodeURIComponent(m[1]) : '';
     }
 
+    function hasRateLimitText(bt) {
+      return (
+        bt.indexOf('try again later') !== -1 ||
+        bt.indexOf('r\u00e9essayer plus tard') !== -1 ||
+        bt.indexOf('reessayer plus tard') !== -1 ||
+        bt.indexOf('action blocked') !== -1 ||
+        bt.indexOf('action bloqu\u00e9e') !== -1 ||
+        bt.indexOf('we restrict certain activity') !== -1 ||
+        bt.indexOf('nous restreignons') !== -1 ||
+        bt.indexOf('wait a few minutes') !== -1 ||
+        bt.indexOf('attendez quelques minutes') !== -1 ||
+        bt.indexOf('impossible de suivre') !== -1 ||
+        bt.indexOf("couldn't follow") !== -1
+      );
+    }
+
+    function inspectDomFollowState() {
+      var path = (window.location.pathname || '').toLowerCase();
+      var bt = ((document.body && document.body.innerText) || '').toLowerCase();
+      if (path.indexOf('/accounts/login') !== -1 || path.indexOf('/challenge') !== -1) {
+        return 'login_required';
+      }
+      if (hasRateLimitText(bt)) {
+        return 'rate_limit';
+      }
+      var btns = document.querySelectorAll('header button, main button, [role="button"], button');
+      var sawFollow = false;
+      var sawFollowing = false;
+      for (var i = 0; i < btns.length; i++) {
+        var t = (btns[i].innerText || btns[i].textContent || '').trim().toLowerCase().replace(/\u2019/g, "'");
+        if (!t || t.length > 32) continue;
+        if (t === 'suivi(e)' || t === 'suivi' || t === 'following' || t === 'abonn\u00e9(e)' || t === 'requested' || t === 'demand\u00e9') {
+          sawFollowing = true;
+          break;
+        }
+        if (t === 'suivre' || t === 'follow' || t === "s'abonner" || t === 'follow back' || t === 'suivre en retour') {
+          sawFollow = true;
+        }
+      }
+      if (sawFollowing) return 'followed';
+      if (sawFollow) return 'unfollowed';
+      return 'unknown';
+    }
+
     function tryApiFollow(cb) {
-      if (!targetUsername) { cb(false); return; }
+      if (!targetUsername) { cb(false, 'no_user'); return; }
       var csrf = getCookie('csrftoken');
-      if (!csrf) { cb(false); return; }
+      if (!csrf) { cb(false, 'no_csrf'); return; }
       fetch('/api/v1/users/web_profile_info/?username=' + encodeURIComponent(targetUsername), {
         credentials: 'include',
+        cache: 'no-store',
         headers: {
           'X-IG-App-ID': '936619743392459',
           'X-Requested-With': 'XMLHttpRequest',
@@ -88,7 +133,7 @@
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (j) {
           var u = j && j.data && j.data.user;
-          if (!u || !u.id) { cb(false); return; }
+          if (!u || !u.id) { cb(false, 'no_profile'); return; }
           if (u.followed_by_viewer || (u.friendship_status && u.friendship_status.following)) {
             cb(true, 'already');
             return;
@@ -104,20 +149,113 @@
             },
             body: ''
           })
-            .then(function (r2) { return r2.ok ? r2.json() : null; })
-            .then(function (j2) {
-              if (j2 && (j2.status === 'ok' || (j2.friendship_status && (j2.friendship_status.following || j2.friendship_status.outgoing_request)))) {
-                cb(true, 'api');
+            .then(function (r2) {
+              return r2.json().catch(function () { return null; }).then(function (j2) {
+                return { okStatus: r2.ok, status: r2.status, json: j2 };
+              });
+            })
+            .then(function (res) {
+              var j2 = res.json;
+              var rawStr = j2 ? JSON.stringify(j2).toLowerCase() : '';
+              if (j2 && (j2.spam || j2.feedback_required || res.status === 429 || hasRateLimitText(rawStr))) {
+                cb(false, 'rate_limit');
+                return;
+              }
+              if (res.okStatus && j2 && (j2.status === 'ok' || (j2.friendship_status && (j2.friendship_status.following || j2.friendship_status.outgoing_request)))) {
+                // Vérification pendant 2,5 secondes que Instagram n'a pas désabonné automatiquement
+                setTimeout(function () {
+                  var domCheck = inspectDomFollowState();
+                  if (domCheck === 'rate_limit') {
+                    cb(false, 'rate_limit');
+                    return;
+                  }
+                  if (domCheck === 'login_required') {
+                    cb(false, 'login_required');
+                    return;
+                  }
+                  fetch('/api/v1/users/web_profile_info/?username=' + encodeURIComponent(targetUsername) + '&_t=' + Date.now(), {
+                    credentials: 'include',
+                    cache: 'no-store',
+                    headers: {
+                      'X-IG-App-ID': '936619743392459',
+                      'X-Requested-With': 'XMLHttpRequest',
+                      'Accept': 'application/json'
+                    }
+                  })
+                    .then(function (r3) { return r3.ok ? r3.json() : null; })
+                    .then(function (j3) {
+                      var u3 = j3 && j3.data && j3.data.user;
+                      if (u3) {
+                        var stillFollowing = Boolean(
+                          u3.followed_by_viewer ||
+                          (u3.friendship_status && (u3.friendship_status.following || u3.friendship_status.outgoing_request))
+                        );
+                        if (stillFollowing) {
+                          cb(true, 'api_verified_2_5s');
+                        } else {
+                          cb(false, 'auto_unfollowed');
+                        }
+                      } else if (domCheck === 'unfollowed') {
+                        cb(false, 'auto_unfollowed');
+                      } else {
+                        cb(true, 'api');
+                      }
+                    })
+                    .catch(function () {
+                      if (domCheck === 'unfollowed') {
+                        cb(false, 'auto_unfollowed');
+                      } else {
+                        cb(true, 'api');
+                      }
+                    });
+                }, 2500);
               } else {
-                cb(false);
+                cb(false, 'api_fallback');
               }
             })
-            .catch(function () { cb(false); });
+            .catch(function () { cb(false, 'api_error'); });
         })
-        .catch(function () { cb(false); });
+        .catch(function () { cb(false, 'api_error'); });
+    }
+
+    function verifyDomFollowAfterClick() {
+      // Vérification intermédiaire à 1,2s (blocage immédiat) puis verdict final à 2,5s
+      setTimeout(function () {
+        if (igSent) return;
+        var mid = inspectDomFollowState();
+        if (mid === 'rate_limit' || mid === 'login_required') {
+          reportIgResult(false, mid);
+        }
+      }, 1200);
+
+      setTimeout(function () {
+        if (igSent) return;
+        var st = inspectDomFollowState();
+        if (st === 'followed') {
+          reportIgResult(true, 'dom_verified_2_5s');
+        } else if (st === 'rate_limit' || st === 'login_required') {
+          reportIgResult(false, st);
+        } else if (st === 'unfollowed') {
+          reportIgResult(false, 'auto_unfollowed');
+        } else {
+          // Dernière vérif courte si l'UI IG met un peu plus de temps
+          setTimeout(function () {
+            if (igSent) return;
+            var st2 = inspectDomFollowState();
+            if (st2 === 'followed') {
+              reportIgResult(true, 'dom_verified_late');
+            } else if (st2 === 'rate_limit' || st2 === 'login_required') {
+              reportIgResult(false, st2);
+            } else {
+              reportIgResult(false, 'auto_unfollowed');
+            }
+          }, 800);
+        }
+      }, 2500);
     }
 
     var apiTried = false;
+    var domClicked = false;
     var tries = 0;
     var igIv = setInterval(function () {
       if (igSent) { clearInterval(igIv); return; }
@@ -135,7 +273,7 @@
         reportIgResult(false, 'unavailable');
         return;
       }
-      if (bt.indexOf('try again later') !== -1 || bt.indexOf('r\u00e9essayer plus tard') !== -1 || bt.indexOf('action blocked') !== -1) {
+      if (hasRateLimitText(bt)) {
         clearInterval(igIv);
         reportIgResult(false, 'rate_limit');
         return;
@@ -144,12 +282,18 @@
       if (!apiTried && tries >= 2) {
         apiTried = true;
         tryApiFollow(function (ok, why) {
+          if (igSent) return;
           if (ok) {
             clearInterval(igIv);
             reportIgResult(true, why || 'api');
+          } else if (why === 'auto_unfollowed' || why === 'rate_limit' || why === 'login_required') {
+            clearInterval(igIv);
+            reportIgResult(false, why);
           }
         });
       }
+
+      if (domClicked) return;
 
       var btns = document.querySelectorAll('header button, main button, [role="button"], button');
       var followBtn = null;
@@ -172,9 +316,10 @@
         return;
       }
       if (followBtn) {
+        domClicked = true;
         clearInterval(igIv);
         followBtn.click();
-        setTimeout(function () { reportIgResult(true, 'dom_click'); }, 1100);
+        verifyDomFollowAfterClick();
         return;
       }
       if (tries >= 32) {
@@ -327,6 +472,14 @@
       }
     }
     return null;
+  }
+
+  function cancelPrTaskModal() {
+    var r = findModal();
+    if (!r) return;
+    var cb = findBtn(r, /^(annuler|cancel|annuler la t[aâ]che|cancel task|passer|skip|fermer|close)$/i);
+    if (cb) { cb.click(); return; }
+    closeModal();
   }
 
   function closeModal() {
@@ -526,16 +679,21 @@
                   emitState();
                   return;
                 }
-                if (!ok && reason === 'rate_limit') {
+                if (!ok && (reason === 'rate_limit' || reason === 'auto_unfollowed')) {
                   bot.blacklist[tk.handle] = Date.now();
                   bot.fail += 1;
-                  closeModal();
-                  var pauseMs = Math.max(60000, bot.config.cycleBreakMinutes * 60000);
-                  cd('cycle_break', 'Limite IG → Pause auto', pauseMs, function () {
-                    bot.cycleDone = 0;
-                    bot.seen = {};
-                    step();
-                  });
+                  bot.handle = null;
+                  cancelPrTaskModal();
+                  if (activeCdIv) { clearInterval(activeCdIv); activeCdIv = null; }
+                  bot.running = false;
+                  bot.paused = true;
+                  bot.phase = 'cooldown_24h';
+                  bot.phaseLabel = reason === 'auto_unfollowed'
+                    ? 'Désabonnement auto IG → Pause 24h'
+                    : 'Limite IG → Pause 24h';
+                  bot.totMs = 86400000;
+                  bot.remMs = 86400000;
+                  emitState();
                   return;
                 }
                 if (!ok && reason === 'unavailable') {

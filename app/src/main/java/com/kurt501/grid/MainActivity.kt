@@ -35,6 +35,8 @@ class MainActivity : AppCompatActivity() {
     companion object {
         const val PR_TASKS_URL = "https://pr.social/tasks"
         const val IG_LOGIN_URL = "https://www.instagram.com/accounts/login/"
+        private const val PAUSE_PREFS = "kurt501_slot_pauses"
+        private const val PAUSE_24H_MS = 86_400_000L
     }
 
     private lateinit var app: KurtGridApp
@@ -119,6 +121,8 @@ class MainActivity : AppCompatActivity() {
         var phaseLabel: String = "Prêt"
         var remMs: Long = 0L
         var totMs: Long = 0L
+        var pauseUntilMs: Long = loadSlotPauseUntil(contextId)
+        var pauseReason: String = loadSlotPauseReason(contextId)
         var done: Int = 0
         var fail: Int = 0
         var earned: Double = 0.0
@@ -132,10 +136,18 @@ class MainActivity : AppCompatActivity() {
 
             bindSessionDelegates(prSession, mode = SessionMode.PR)
 
+            if (isIn24hPause()) {
+                paused = true
+                running = false
+                phaseLabel = pauseReason.ifBlank { "Pause 24h (IG auto-unfollow)" }
+            }
+
             btnZoom.setOnClickListener { openFullscreen(this) }
             tvWebOverlay.setOnClickListener { openFullscreen(this) }
             btnPlayPause.setOnClickListener {
-                if (!running) {
+                if (isIn24hPause()) {
+                    confirmClear24hPause(this)
+                } else if (!running) {
                     sendCommand("start")
                 } else if (paused) {
                     sendCommand("start")
@@ -146,6 +158,41 @@ class MainActivity : AppCompatActivity() {
             btnStop.setOnClickListener { sendCommand("stop") }
 
             updateUi()
+        }
+
+        fun isIn24hPause(): Boolean {
+            if (pauseUntilMs <= 0L) return false
+            if (System.currentTimeMillis() >= pauseUntilMs) {
+                clear24hPause()
+                return false
+            }
+            return true
+        }
+
+        fun trigger24hPause(reasonText: String) {
+            pauseUntilMs = System.currentTimeMillis() + PAUSE_24H_MS
+            pauseReason = reasonText
+            saveSlotPause(contextId, pauseUntilMs, reasonText)
+            running = false
+            paused = true
+            phaseLabel = reasonText
+            remMs = PAUSE_24H_MS
+            totMs = PAUSE_24H_MS
+            closeAutoIgSession()
+            updateUi()
+            refreshGlobalSummary()
+        }
+
+        fun clear24hPause() {
+            pauseUntilMs = 0L
+            pauseReason = ""
+            saveSlotPause(contextId, 0L, "")
+            if (paused && !running) {
+                paused = false
+                phaseLabel = "Prêt"
+                remMs = 0L
+                totMs = 0L
+            }
         }
 
         fun createIsolatedSession(): GeckoSession {
@@ -337,6 +384,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         fun sendCommand(cmd: String) {
+            if (cmd == "start" && isIn24hPause()) {
+                updateUi()
+                refreshGlobalSummary()
+                return
+            }
             when (cmd) {
                 "start" -> {
                     running = true
@@ -408,11 +460,17 @@ class MainActivity : AppCompatActivity() {
                         if (h.isNotBlank()) accountHandle = h
                         val bal = obj.optString("balanceText", "")
                         if (bal.isNotBlank()) balanceText = bal
-                        running = obj.optBoolean("running", running)
-                        paused = obj.optBoolean("paused", paused)
-                        phaseLabel = obj.optString("phaseLabel", phaseLabel)
-                        remMs = obj.optLong("remMs", 0L)
-                        totMs = obj.optLong("totMs", 0L)
+                        if (isIn24hPause()) {
+                            running = false
+                            paused = true
+                            phaseLabel = pauseReason.ifBlank { "Pause 24h (IG auto-unfollow)" }
+                        } else {
+                            running = obj.optBoolean("running", running)
+                            paused = obj.optBoolean("paused", paused)
+                            phaseLabel = obj.optString("phaseLabel", phaseLabel)
+                            remMs = obj.optLong("remMs", 0L)
+                            totMs = obj.optLong("totMs", 0L)
+                        }
                         done = obj.optInt("done", done)
                         fail = obj.optInt("fail", fail)
                         earned = obj.optDouble("earned", earned)
@@ -447,6 +505,19 @@ class MainActivity : AppCompatActivity() {
                         val reason = obj.optString("reason", "")
                         closeAutoIgSession()
                         notifyPrIgDone(ok, reason)
+                        if (!ok && (reason == "auto_unfollowed" || reason == "rate_limit")) {
+                            val msg = if (reason == "auto_unfollowed") {
+                                "Désabonnement auto IG · Pause 24h"
+                            } else {
+                                "Limite IG · Pause 24h"
+                            }
+                            trigger24hPause(msg)
+                            Toast.makeText(
+                                this@MainActivity,
+                                "#$index : $msg (les autres comptes continuent)",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
                     }
                 }
             }
@@ -468,7 +539,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             igWatchdog = wd
-            handler.postDelayed(wd, 20000L)
+            handler.postDelayed(wd, 25000L)
         }
 
         private fun closeAutoIgSession() {
@@ -526,7 +597,15 @@ class MainActivity : AppCompatActivity() {
                 tvWebOverlay.visibility = View.GONE
             }
 
+            val inPause24h = isIn24hPause()
             when {
+                inPause24h -> {
+                    tvStatus.text = "24H"
+                    tvStatus.setTextColor(Color.parseColor("#F87171"))
+                    btnPlayPause.setBackgroundResource(R.drawable.bg_btn_dark)
+                    btnPlayPause.text = "🔒"
+                    btnPlayPause.setTextColor(Color.parseColor("#FCA5A5"))
+                }
                 running && paused -> {
                     tvStatus.text = "PAUSE"
                     tvStatus.setTextColor(Color.parseColor("#FBBF24"))
@@ -560,21 +639,32 @@ class MainActivity : AppCompatActivity() {
                 balPart
             )
 
-            val timePart = if (remMs > 0L) {
-                if (remMs >= 60000L) {
-                    val s = (remMs / 1000L).toInt()
+            val displayRemMs = if (inPause24h) {
+                (pauseUntilMs - System.currentTimeMillis()).coerceAtLeast(0L)
+            } else {
+                remMs
+            }
+            val displayTotMs = if (inPause24h) PAUSE_24H_MS else totMs
+
+            val timePart = if (displayRemMs > 0L) {
+                if (displayRemMs >= 3_600_000L) {
+                    val totalMin = (displayRemMs / 60_000L).toInt()
+                    String.format(Locale.US, " (%dh%02d)", totalMin / 60, totalMin % 60)
+                } else if (displayRemMs >= 60_000L) {
+                    val s = (displayRemMs / 1000L).toInt()
                     String.format(Locale.US, " (%dm%02d)", s / 60, s % 60)
                 } else {
-                    String.format(Locale.US, " (%.0fs)", remMs / 1000.0)
+                    String.format(Locale.US, " (%.0fs)", displayRemMs / 1000.0)
                 }
             } else {
                 ""
             }
-            tvPhase.text = "$phaseLabel$timePart"
+            val shownLabel = if (inPause24h) pauseReason.ifBlank { "Pause 24h IG" } else phaseLabel
+            tvPhase.text = "$shownLabel$timePart"
 
             val pct = when {
                 prLoading && prLoadProgress in 1..99 -> prLoadProgress
-                totMs > 0L -> (((totMs - remMs).toDouble() / totMs.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+                displayTotMs > 0L -> (((displayTotMs - displayRemMs).toDouble() / displayTotMs.toDouble()) * 100.0).toInt().coerceIn(0, 100)
                 else -> 0
             }
             pbProgress.progress = pct
@@ -681,6 +771,60 @@ class MainActivity : AppCompatActivity() {
         })
 
         rebuildGrid()
+        startPauseTicker()
+    }
+
+    private val pauseTicker = object : Runnable {
+        override fun run() {
+            if (!isFinishing && !isDestroyed) {
+                slots.forEach { slot ->
+                    if (slot.pauseUntilMs > 0L) {
+                        slot.isIn24hPause()
+                        slot.updateUi()
+                    }
+                }
+                handler.postDelayed(this, 10_000L)
+            }
+        }
+    }
+
+    private fun startPauseTicker() {
+        handler.removeCallbacks(pauseTicker)
+        handler.postDelayed(pauseTicker, 10_000L)
+    }
+
+    private fun loadSlotPauseUntil(contextId: String): Long {
+        return getSharedPreferences(PAUSE_PREFS, MODE_PRIVATE)
+            .getLong("until_$contextId", 0L)
+    }
+
+    private fun loadSlotPauseReason(contextId: String): String {
+        return getSharedPreferences(PAUSE_PREFS, MODE_PRIVATE)
+            .getString("reason_$contextId", "") ?: ""
+    }
+
+    private fun saveSlotPause(contextId: String, untilMs: Long, reason: String) {
+        getSharedPreferences(PAUSE_PREFS, MODE_PRIVATE).edit()
+            .putLong("until_$contextId", untilMs)
+            .putString("reason_$contextId", reason)
+            .apply()
+    }
+
+    private fun confirmClear24hPause(slot: BrowserSlot) {
+        val remMin = ((slot.pauseUntilMs - System.currentTimeMillis()).coerceAtLeast(0L) / 60_000L).toInt()
+        val h = remMin / 60
+        val m = remMin % 60
+        AlertDialog.Builder(this)
+            .setTitle("Compte #${slot.index} en pause 24h")
+            .setMessage(
+                "Instagram a détecté un blocage ou désabonnement automatique sur ce compte.\n\nTemps restant : ${h}h${String.format(Locale.US, "%02d", m)}m.\nLes autres comptes continuent normalement."
+            )
+            .setPositiveButton("Garder la pause 24h", null)
+            .setNegativeButton("Débloquer et lancer") { _, _ ->
+                slot.clear24hPause()
+                slot.sendCommand("start")
+            }
+            .show()
     }
 
     private fun navigateFullscreenUrl() {
@@ -815,10 +959,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startAllStaggered() {
-        slots.forEachIndexed { idx, slot ->
-            val delay = idx * cfg.staggerStartMs.toLong()
+        var idxDelay = 0
+        slots.forEach { slot ->
+            if (slot.isIn24hPause()) {
+                slot.updateUi()
+                return@forEach
+            }
+            val delay = idxDelay * cfg.staggerStartMs.toLong()
+            idxDelay += 1
             handler.postDelayed({
-                if (!isFinishing && !isDestroyed) {
+                if (!isFinishing && !isDestroyed && !slot.isIn24hPause()) {
                     slot.sendCommand("start")
                 }
             }, delay)
@@ -1028,6 +1178,7 @@ class MainActivity : AppCompatActivity() {
             .setItems(labels) { _, idx ->
                 val slot = slots.getOrNull(idx) ?: return@setItems
                 slot.sendCommand("stop")
+                slot.clear24hPause()
                 runtime.storageController.clearDataForSessionContext(slot.contextId)
                 slot.accountHandle = ""
                 slot.balanceText = ""
@@ -1040,6 +1191,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(pauseTicker)
         slots.forEach { it.destroy() }
         slots.clear()
         super.onDestroy()
