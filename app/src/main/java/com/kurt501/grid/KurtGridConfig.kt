@@ -7,13 +7,13 @@ data class KurtGridConfig(
     val batchLimit: Int = 0,
     val cycleEvery: Int = 10,
     val cycleBreakMinutes: Int = 13,
-    val openDelayMs: Int = 900,
-    val startDelayMs: Int = 900,
-    val linkDelayMs: Int = 3200,
-    val followDelayMs: Int = 4200,
-    val verifyDelayMs: Int = 3800,
-    val cooldownDelayMs: Int = 2800,
-    val staggerStartMs: Int = 1200
+    val openDelayMs: Int = 500,
+    val startDelayMs: Int = 500,
+    val linkDelayMs: Int = 1800,
+    val followDelayMs: Int = 2800,
+    val verifyDelayMs: Int = 2200,
+    val cooldownDelayMs: Int = 1500,
+    val staggerStartMs: Int = 900
 ) {
     companion object {
         private const val PREF_NAME = "kurt501_grid_prefs"

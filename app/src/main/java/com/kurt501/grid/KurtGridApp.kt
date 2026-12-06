@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Context
 import android.os.Build
 import android.os.Process
+import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.WebExtension
@@ -64,7 +65,18 @@ class KurtGridApp : Application() {
         val existing = runtimeInstance
         if (existing != null) return existing
 
+        val contentBlocking = ContentBlocking.Settings.Builder()
+            .antiTracking(
+                ContentBlocking.AntiTracking.AD or
+                    ContentBlocking.AntiTracking.ANALYTIC or
+                    ContentBlocking.AntiTracking.CRYPTOMINING or
+                    ContentBlocking.AntiTracking.FINGERPRINTING
+            )
+            .build()
+
         val settings = GeckoRuntimeSettings.Builder()
+            .contentBlocking(contentBlocking)
+            .preferredColorScheme(GeckoRuntimeSettings.COLOR_SCHEME_DARK)
             .build()
         val rt = GeckoRuntime.create(this, settings)
         runtimeInstance = rt

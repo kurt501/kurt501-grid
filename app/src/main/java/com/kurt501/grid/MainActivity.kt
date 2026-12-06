@@ -37,6 +37,8 @@ class MainActivity : AppCompatActivity() {
         const val IG_LOGIN_URL = "https://www.instagram.com/accounts/login/"
         private const val PAUSE_PREFS = "kurt501_slot_pauses"
         private const val PAUSE_24H_MS = 86_400_000L
+        private const val MAX_CONCURRENT_INITIAL_LOADS = 2
+        private const val INITIAL_LOAD_TIMEOUT_MS = 12_000L
     }
 
     private lateinit var app: KurtGridApp
@@ -74,6 +76,9 @@ class MainActivity : AppCompatActivity() {
 
     private val slots = mutableListOf<BrowserSlot>()
     private val slotRows = mutableListOf<LinearLayout>()
+    private val pendingLoadQueue = ArrayDeque<BrowserSlot>()
+    private val activeInitialLoadSlots = mutableSetOf<Int>()
+    private val initialLoadTimeouts = mutableMapOf<Int, Runnable>()
 
     inner class BrowserSlot(
         val index: Int,
@@ -108,7 +113,8 @@ class MainActivity : AppCompatActivity() {
         var prPort: WebExtension.Port? = null
         var prCurrentUrl: String = PR_TASKS_URL
         var igCurrentUrl: String = IG_LOGIN_URL
-        var prLoading: Boolean = true
+        var prLoading: Boolean = false
+        var prLoadQueued: Boolean = false
         var prLoadProgress: Int = 0
         var prLoadError: String = ""
         var prFirstPaintDone: Boolean = false
@@ -200,6 +206,8 @@ class MainActivity : AppCompatActivity() {
                 .usePrivateMode(false)
                 .contextId(contextId)
                 .allowJavascript(true)
+                .useTrackingProtection(true)
+                .suspendMediaWhenInactive(true)
                 .build()
             return GeckoSession(s)
         }
@@ -233,7 +241,9 @@ class MainActivity : AppCompatActivity() {
                         val msg = "Erreur réseau (code ${error.code})"
                         if (mode == SessionMode.PR) {
                             prLoading = false
+                            prLoadQueued = false
                             prLoadError = msg
+                            markInitialLoadFinished(this@BrowserSlot)
                             updateUi()
                         }
                         if (fullscreenSlot === this@BrowserSlot &&
@@ -293,6 +303,7 @@ class MainActivity : AppCompatActivity() {
                         handler.post {
                             if (mode == SessionMode.PR) {
                                 prLoading = false
+                                prLoadQueued = false
                                 prLoadProgress = if (success) 100 else 0
                                 if (success) {
                                     prFirstPaintDone = true
@@ -300,6 +311,7 @@ class MainActivity : AppCompatActivity() {
                                 } else if (prLoadError.isBlank()) {
                                     prLoadError = "Page non chargée"
                                 }
+                                markInitialLoadFinished(this@BrowserSlot)
                                 updateUi()
                             }
                             if (fullscreenSlot === this@BrowserSlot &&
@@ -421,10 +433,7 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: Throwable) {
                 }
             } else if (cmd == "start") {
-                prLoading = true
-                prLoadError = ""
-                updateUi()
-                prSession.loadUri(PR_TASKS_URL)
+                loadNowPriority()
             }
         }
 
@@ -448,7 +457,9 @@ class MainActivity : AppCompatActivity() {
                     "PR_STATE" -> {
                         prFirstPaintDone = true
                         prLoading = false
+                        prLoadQueued = false
                         prLoadError = ""
+                        markInitialLoadFinished(this)
                         val u = obj.optString("url", "")
                         if (u.isNotBlank()) {
                             prCurrentUrl = u
@@ -554,15 +565,19 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        fun loadInitial(delayMs: Long) {
+        fun loadInitial(priorityFront: Boolean = false) {
+            enqueueInitialLoad(this, priorityFront)
+        }
+
+        fun loadNowPriority() {
+            pendingLoadQueue.remove(this)
+            prLoadQueued = false
             prLoading = true
             prLoadError = ""
             updateUi()
-            handler.postDelayed({
-                if (!isFinishing && !isDestroyed) {
-                    prSession.loadUri(PR_TASKS_URL)
-                }
-            }, delayMs)
+            if (!isFinishing && !isDestroyed) {
+                prSession.loadUri(PR_TASKS_URL)
+            }
         }
 
         private fun notifyPrIgDone(ok: Boolean, reason: String) {
@@ -591,7 +606,11 @@ class MainActivity : AppCompatActivity() {
             } else if (!prFirstPaintDone) {
                 tvWebOverlay.visibility = View.VISIBLE
                 val pctStr = if (prLoadProgress > 0) " ($prLoadProgress%)" else ""
-                tvWebOverlay.text = "Chargement PR.Social$pctStr\nAppuyer sur ⛶ Ouvrir pour connecter"
+                tvWebOverlay.text = if (prLoadQueued) {
+                    "En file d'attente...\nAppuyer sur ⛶ Ouvrir pour charger"
+                } else {
+                    "Chargement PR.Social$pctStr\nAppuyer sur ⛶ Ouvrir pour connecter"
+                }
                 tvWebOverlay.setTextColor(Color.parseColor("#D4D4D8"))
             } else {
                 tvWebOverlay.visibility = View.GONE
@@ -732,7 +751,11 @@ class MainActivity : AppCompatActivity() {
         btnPauseAll.setOnClickListener { slots.forEach { it.sendCommand("pause") } }
         btnStopAll.setOnClickListener { slots.forEach { it.sendCommand("stop") } }
         btnReloadAll.setOnClickListener {
-            slots.forEachIndexed { idx, s -> s.loadInitial(idx * 550L) }
+            pendingLoadQueue.clear()
+            activeInitialLoadSlots.clear()
+            initialLoadTimeouts.values.forEach { handler.removeCallbacks(it) }
+            initialLoadTimeouts.clear()
+            slots.forEach { s -> s.loadInitial(false) }
         }
         btnGlobalSettings.setOnClickListener { showSettingsDialog() }
 
@@ -849,8 +872,54 @@ class MainActivity : AppCompatActivity() {
         tvFsBanner.visibility = View.GONE
     }
 
+    private fun enqueueInitialLoad(slot: BrowserSlot, priorityFront: Boolean) {
+        if (priorityFront) {
+            slot.loadNowPriority()
+            return
+        }
+        if (!pendingLoadQueue.contains(slot) && !activeInitialLoadSlots.contains(slot.index)) {
+            slot.prLoadQueued = true
+            slot.prLoading = false
+            slot.prLoadError = ""
+            slot.updateUi()
+            pendingLoadQueue.addLast(slot)
+        }
+        pumpLoadQueue()
+    }
+
+    private fun pumpLoadQueue() {
+        if (isFinishing || isDestroyed) return
+        while (activeInitialLoadSlots.size < MAX_CONCURRENT_INITIAL_LOADS && pendingLoadQueue.isNotEmpty()) {
+            val next = pendingLoadQueue.removeFirst()
+            if (!slots.contains(next)) continue
+            activeInitialLoadSlots.add(next.index)
+            next.prLoadQueued = false
+            next.prLoading = true
+            next.prLoadError = ""
+            next.updateUi()
+            next.prSession.loadUri(PR_TASKS_URL)
+
+            val timeoutRun = Runnable {
+                markInitialLoadFinished(next)
+            }
+            initialLoadTimeouts[next.index] = timeoutRun
+            handler.postDelayed(timeoutRun, INITIAL_LOAD_TIMEOUT_MS)
+        }
+    }
+
+    private fun markInitialLoadFinished(slot: BrowserSlot) {
+        initialLoadTimeouts.remove(slot.index)?.let { handler.removeCallbacks(it) }
+        if (activeInitialLoadSlots.remove(slot.index)) {
+            pumpLoadQueue()
+        }
+    }
+
     private fun rebuildGrid() {
         closeFullscreen()
+        pendingLoadQueue.clear()
+        activeInitialLoadSlots.clear()
+        initialLoadTimeouts.values.forEach { handler.removeCallbacks(it) }
+        initialLoadTimeouts.clear()
         slots.forEach { it.destroy() }
         slots.clear()
         slotRows.clear()
@@ -858,12 +927,12 @@ class MainActivity : AppCompatActivity() {
 
         val count = cfg.slotCount.coerceIn(KurtGridConfig.MIN_SLOTS, KurtGridConfig.MAX_SLOTS)
         for (idx in 1..count) {
-            appendSlotView(idx, (idx - 1) * 550L)
+            appendSlotView(idx, priorityFront = idx <= MAX_CONCURRENT_INITIAL_LOADS)
         }
         refreshGlobalSummary()
     }
 
-    private fun appendSlotView(slotIndex: Int, loadDelayMs: Long): BrowserSlot {
+    private fun appendSlotView(slotIndex: Int, priorityFront: Boolean = false): BrowserSlot {
         val inflater = LayoutInflater.from(this)
         val marginPx = (3 * resources.displayMetrics.density).toInt()
 
@@ -906,7 +975,7 @@ class MainActivity : AppCompatActivity() {
 
         val slot = BrowserSlot(slotIndex, "kurt501_slot_$slotIndex", card)
         slots.add(slot)
-        slot.loadInitial(loadDelayMs)
+        slot.loadInitial(priorityFront)
         return slot
     }
 
@@ -918,7 +987,7 @@ class MainActivity : AppCompatActivity() {
         val nextIdx = slots.size + 1
         cfg = cfg.copy(slotCount = nextIdx)
         KurtGridConfig.save(this, cfg)
-        appendSlotView(nextIdx, 200L)
+        appendSlotView(nextIdx, priorityFront = true)
         refreshGlobalSummary()
         Toast.makeText(this, "Compte #$nextIdx ajouté ! Appuyer sur ⛶ Ouvrir pour le connecter.", Toast.LENGTH_SHORT).show()
     }
@@ -1008,6 +1077,14 @@ class MainActivity : AppCompatActivity() {
         fullscreenSlot = slot
         fullscreenOnInstagram = false
 
+        // Donner 100% de priorité réseau/CPU au slot ouvert en plein écran (sans couper les bots actifs)
+        slots.forEach { other ->
+            if (other !== slot && !other.running) {
+                try { other.prSession.setActive(false) } catch (_: Throwable) {}
+            }
+        }
+        try { slot.prSession.setActive(true) } catch (_: Throwable) {}
+
         gridRootContainer.visibility = View.GONE
         fullscreenContainer.visibility = View.VISIBLE
 
@@ -1018,6 +1095,10 @@ class MainActivity : AppCompatActivity() {
             fullscreenGeckoView.releaseSession()
         }
         fullscreenGeckoView.setSession(slot.prSession)
+
+        if (slot.prLoadQueued || (!slot.prFirstPaintDone && !slot.prLoading)) {
+            slot.loadNowPriority()
+        }
 
         tvFsTitle.text = if (slot.accountHandle.isNotBlank()) "#${slot.index} · ${slot.accountHandle}" else "#${slot.index} · Connexion"
         etFsUrl.setText(slot.prCurrentUrl.ifBlank { PR_TASKS_URL })
@@ -1108,6 +1189,9 @@ class MainActivity : AppCompatActivity() {
         slot.gridGeckoView.setSession(slot.prSession)
         fullscreenContainer.visibility = View.GONE
         gridRootContainer.visibility = View.VISIBLE
+        slots.forEach { s ->
+            try { s.prSession.setActive(true) } catch (_: Throwable) {}
+        }
         slot.updateUi()
     }
 
@@ -1154,7 +1238,7 @@ class MainActivity : AppCompatActivity() {
                 KurtGridConfig.save(this, cfg)
 
                 while (slots.size < targetCount) {
-                    appendSlotView(slots.size + 1, 250L)
+                    appendSlotView(slots.size + 1, priorityFront = false)
                 }
                 while (slots.size > targetCount) {
                     removeLastSlot()
@@ -1184,7 +1268,7 @@ class MainActivity : AppCompatActivity() {
                 slot.balanceText = ""
                 slot.prFirstPaintDone = false
                 slot.updateUi()
-                slot.loadInitial(250L)
+                slot.loadInitial(priorityFront = true)
             }
             .setNegativeButton("Retour", null)
             .show()
